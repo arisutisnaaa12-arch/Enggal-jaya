@@ -1,93 +1,36 @@
 
+
 <!DOCTYPE html>
 <html lang="id">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ENGGAL JAYA</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;font-family:Arial;background:#f2f4f7;color:#222}
-header{background:#087b50;color:white;padding:22px;text-align:center}
-header h1{margin:0}
-main{padding:15px;max-width:700px;margin:auto}
-.card{background:white;padding:15px;border-radius:12px;margin-bottom:15px}
-input,button{padding:12px;border-radius:8px;border:1px solid #ccc;font-size:16px}
-input{width:100%;margin:6px 0}
-button{background:#087b50;color:white;border:0;margin:4px;cursor:pointer}
-.product{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #ddd;padding:10px 0}
-.total{font-size:22px;font-weight:bold;color:#087b50}
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-<h1>ENGGAL JAYA</h1>
-<p>Kasir Toko Online</p>
+  <h1>ENGGAL JAYA</h1>
+  <p>Aplikasi Kasir Toko</p>
 </header>
+
 <main>
-<div class="card">
-<h3>Daftar Produk</h3>
-<div id="produk"></div>
-</div>
-<div class="card">
-<h3>Keranjang Belanja</h3>
-<div id="keranjang">Belum ada produk</div>
-<p>Total: <span class="total" id="total">Rp0</span></p>
-<input id="bayar" type="number" placeholder="Uang pembayaran">
-<p>Kembalian: <b id="kembali">Rp0</b></p>
-<button onclick="checkout()">CHECKOUT</button>
-<button onclick="cetak()">CETAK STRUK</button>
-</div>
+  <section class="card">
+    <h2>Daftar Produk</h2>
+    <input id="cari" placeholder="Cari produk...">
+    <div id="daftarKasir"></div>
+  </section>
+
+  <section class="card">
+    <h2>Keranjang Belanja</h2>
+    <div id="keranjang">Belum ada produk</div>
+    <h3>Total: <span id="total">Rp0</span></h3>
+    <input id="bayar" type="number" placeholder="Uang pembayaran">
+    <h3>Kembalian: <span id="kembalian">Rp0</span></h3>
+    <button onclick="checkout()">CHECKOUT</button>
+  </section>
 </main>
-<script>
-const daftar=[
-["Nasi Goreng",15000],
-["Mie Goreng",13000],
-["Es Teh",5000],
-["Air Mineral",4000],
-["Kopi",6000],
-["Roti",5000]
-];
-let cart=[];
-const rupiah=n=>"Rp"+n.toLocaleString("id-ID");
-function tampilProduk(){
-produk.innerHTML=daftar.map((p,i)=>`
-<div class="product">
-<span>${p[0]}<br>${rupiah(p[1])}</span>
-<button onclick="tambah(${i})">Tambah</button>
-</div>`).join("");
-}
-function tambah(i){cart.push(daftar[i]);tampilCart()}
-function tampilCart(){
-keranjang.innerHTML=cart.length?cart.map((p,i)=>`
-<div class="product">${p[0]} - ${rupiah(p[1])}
-<button onclick="hapus(${i})">Hapus</button></div>`).join(""):"Belum ada produk";
-total.textContent=rupiah(cart.reduce((s,p)=>s+p[1],0));
-hitung();
-}
-function hapus(i){cart.splice(i,1);tampilCart()}
-function hitung(){
-let t=cart.reduce((s,p)=>s+p[1],0);
-kembali.textContent=rupiah(Math.max(0,(Number(bayar.value)||0)-t));
-}
-bayar.addEventListener("input",hitung);
-function checkout(){
-let t=cart.reduce((s,p)=>s+p[1],0);
-if(!cart.length)return alert("Keranjang masih kosong");
-if(Number(bayar.value)<t)return alert("Uang pembayaran kurang");
-alert("Transaksi berhasil!");
-}
-function cetak(){
-if(!cart.length)return alert("Belum ada transaksi");
-let isi="ENGGAL JAYA\n----------------------\n"+
-cart.map(p=>p[0]+" "+rupiah(p[1])).join("\n")+
-"\n----------------------\nTOTAL "+total.textContent;
-let w=window.open("","_blank");
-w.document.write("<pre>"+isi+"</pre>");
-w.document.close();w.print();
-cart=[];bayar.value="";tampilCart();
-}
-tampilProduk();tampilCart();
-</script>
+
+<script src="app.js"></script>
 </body>
 </html>
