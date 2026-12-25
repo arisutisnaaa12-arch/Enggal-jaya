@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101b30">
+<title>Enggal Jaya - Kasir Online</title>
+<link rel="manifest" href="manifest.json">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--navy:#101b30;--gold:#d8b66a;--bg:#f3f5f8;--white:#fff;--muted:#788397}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);font-family:Arial,sans-serif;color:#202b3c}
+header{background:var(--navy);color:white;padding:18px 20px;display:flex;justify-content:space-between;align-items:center}
+header b{color:var(--gold);font-size:20px}
+main{max-width:900px;margin:24px auto;padding:0 14px}
+.panel{background:white;padding:20px;border-radius:14px;margin-bottom:16px;box-shadow:0 3px 15px #15233a0d}
+h2{margin:0 0 16px;font-size:19px}
+input,select,button{width:100%;padding:12px;border:1px solid #dce1e8;border-radius:9px;font-size:15px;margin:5px 0}
+button{background:var(--navy);color:white;border:0;font-weight:bold;cursor:pointer}
+button.gold{background:var(--gold);color:#172238}
+button.danger{background:#a83232}
+button.small{width:auto;padding:8px 12px;margin:2px}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1;min-width:0}
+.muted{color:var(--muted);font-size:13px}
+.hidden{display:none!important}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:11px 7px;border-bottom:1px solid #edf0f4}
+th{color:var(--muted)}
+.actions{white-space:nowrap}
+#notice{padding:10px;border-radius:8px;margin-bottom:12px;display:none}
+#notice.ok{display:block;background:#e7f7ed;color:#176b37}
+#notice.err{display:block;background:#ffeded;color:#9b2929}
+@media(max-width:520px){.row{flex-direction:column;gap:2px}.row>*{width:100%}table{font-size:12px}th,td{padding:8px 4px}}
+</style>
+</head>
+<body>
+<header>
+  <b>ENGGAL JAYA</b>
+  <span id="userLabel" class="muted"></span>
+</header>
+<main>
+  <div id="notice"></div>
+
+  <section id="authPanel" class="panel">
+    <h2>Masuk ke Kasir Online</h2>
+    <p class="muted">Gunakan akun toko untuk membuka data dari perangkat lain.</p>
+    <input id="email" type="email" placeholder="Email akun" autocomplete="username">
+    <input id="password" type="password" placeholder="Password" autocomplete="current-password">
+    <div class="row">
+      <button id="loginBtn">MASUK</button>
+      <button id="signupBtn" class="gold">DAFTAR</button>
+    </div>
+  </section>
+
+  <section id="appPanel" class="hidden">
+    <div class="panel">
+      <div class="row">
+        <div>
+          <h2>Toko Aktif</h2>
+          <select id="storeSelect"></select>
+        </div>
+        <button id="logoutBtn" class="danger">KELUAR</button>
+      </div>
+      <div class="row">
+        <input id="newStore" placeholder="Nama toko baru">
+        <button id="createStoreBtn" class="gold">BUAT TOKO</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Tambah / Edit Produk</h2>
+      <input id="productId" type="hidden">
+      <input id="productName" placeholder="Nama produk">
+      <div class="row">
+        <input id="productSku" placeholder="Kode / SKU">
+        <input id="productStock" type="number" min="0" step="any" placeholder="Stok">
+      </div>
+      <div class="row">
+        <input id="productCost" type="number" min="0" step="any" placeholder="Harga modal">
+        <input id="productPrice" type="number" min="0" step="any" placeholder="Harga jual">
+      </div>
+      <div class="row">
+        <button id="saveProductBtn" class="gold">SIMPAN PRODUK</button>
+        <button id="resetProductBtn">BATAL / RESET</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="row">
+        <h2>Daftar Produk</h2>
+        <input id="searchProduct" placeholder="Cari produk...">
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Produk</th><th>Stok</th><th>Harga</th><th>Aksi</th></tr></thead>
+          <tbody id="productRows">
+            <tr><td colspan="4">Belum ada data.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p id="productCount" class="muted"></p>
+    </div>
+  </section>
+  <p class="muted">Enggal Jaya • Data online tersimpan di cloud.</p>
+</main>
+
+<script>
+const SUPABASE_URL = "https://hcsvjscmaiixvhsfpxyb.supabase.co";
+const SUPABASE_KEY = "sb_publishable_pkeOv-NeP-V1N7QMUy1-qQ_--T74u9W";
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let currentUser = null;
+let currentStore = null;
+let products = [];
+
+const el = id => document.getElementById(id);
+function message(msg, type="ok") {
+  const n=el("notice");
+  n.textContent=msg;
+  n.className=type;
+  n.style.display="block";
+}
+function clearMessage(){el("notice").style.display="none";}
+function safe(s) {
+  return String(s ?? "").replace(/[&<>"']/g,c=>({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  })[c]);
+}
+function money(v) {
+  return "Rp "+Number(v||0).toLocaleString("id-ID");
+}
+function showApp(user) {
+  currentUser=user;
+  el("authPanel").classList.add("hidden");
+  el("appPanel").classList.remove("hidden");
+  el("userLabel").textContent=user.email || "";
+  loadStores();
+}
+function showLogin() {
+  currentUser=null;
+  currentStore=null;
+  products=[];
+  el("authPanel").classList.remove("hidden");
+  el("appPanel").classList.add("hidden");
+  el("userLabel").textContent="";
+}
+
+el("loginBtn").onclick=async()=>{
+  clearMessage();
+  const {error}=await db.auth.signInWithPassword({
+    email:el("email").value.trim(),
+    password:el("password").value
+  });
+  if(error) return message(error.message,"err");
+  const {data}=await db.auth.getSession();
+  if(data.session) showApp(data.session.user);
+};
+el("signupBtn").onclick=async()=>{
+  clearMessage();
+  const email=el("email").value.trim();
+  const password=el("password").value;
+  if(!email || password.length<6)
+    return message("Isi email dan password minimal 6 karakter.","err");
+  const {data,error}=await db.auth.signUp({email,password});
+  if(error) return message(error.message,"err");
+  if(data.session) showApp(data.session.user);
+  else message("Pendaftaran diterima. Periksa email untuk konfirmasi, lalu masuk.");
+};
+el("logoutBtn").onclick=async()=>{
+  await db.auth.signOut();
+  showLogin();
+  message("Kamu sudah keluar.");
+};
+
+async function loadStores(){
+  const {data,error}=await db.from("stores")
+    .select("id,name").order("created_at");
+  if(error) return message(error.message,"err");
+  const select=el("storeSelect");
+  select.innerHTML="";
+  (data||[]).forEach(s=>{
+    const o=document.createElement("option");
+    o.value=s.id;o.textContent=s.name;select.appendChild(o);
+  });
+  if(!data || !data.length){
+    currentStore=null;
+    renderProducts();
+    message("Belum ada toko. Buat toko terlebih dahulu.");
+    return;
+  }
+  currentStore=select.value;
+  await loadProducts();
+}
+el("storeSelect").onchange=async()=>{
+  currentStore=el("storeSelect").value;
+  await loadProducts();
+};
+el("createStoreBtn").onclick=async()=>{
+  clearMessage();
+  const name=el("newStore").value.trim();
+  if(name.length<2) return message("Nama toko minimal 2 karakter.","err");
+  const {data,error}=await db.rpc("create_store",{p_name:name});
+  if(error) return message(error.message,"err");
+  el("newStore").value="";
+  message("Toko berhasil dibuat.");
+  await loadStores();
+  if(data){
+    el("storeSelect").value=data;
+    currentStore=data;
+    await loadProducts();
+  }
+};
+
+async function loadProducts(){
+  if(!currentStore){products=[];renderProducts();return;}
+  const {data,error}=await db.from("products")
+    .select("id,name,sku,price,cost,stock")
+    .eq("store_id",currentStore).order("name");
+  if(error) return message(error.message,"err");
+  products=data||[];
+  renderProducts();
+}
+function renderProducts(){
+  const q=el("searchProduct").value.toLowerCase();
+  const list=products.filter(p=>
+    (p.name||"").toLowerCase().includes(q) ||
+    (p.sku||"").toLowerCase().includes(q)
+  );
+  el("productRows").innerHTML=list.length?list.map(p=>`
+    <tr>
+      <td>${safe(p.name)}<br><span class="muted">${safe(p.sku||"")}</span></td>
+      <td>${safe(p.stock)}</td>
+      <td>${money(p.price)}</td>
+      <td class="actions">
+        <button class="small" onclick="editProduct('${p.id}')">Edit</button>
+        <button class="small danger" onclick="deleteProduct('${p.id}')">Hapus</button>
+      </td>
+    </tr>`).join(""):'<tr><td colspan="4">Produk belum tersedia.</td></tr>';
+  el("productCount").textContent=list.length+" produk";
+}
+el("searchProduct").oninput=renderProducts;
+
+window.editProduct=id=>{
+  const p=products.find(x=>x.id===id);
+  if(!p)return;
+  el("productId").value=p.id;
+  el("productName").value=p.name;
+  el("productSku").value=p.sku||"";
+  el("productStock").value=p.stock;
+  el("productCost").value=p.cost;
+  el("productPrice").value=p.price;
+  window.scrollTo({top:0,behavior:"smooth"});
+};
+el("resetProductBtn").onclick=()=>{
+  ["productId","productName","productSku","productStock","productCost","productPrice"]
+    .forEach(id=>el(id).value="");
+};
+el("saveProductBtn").onclick=async()=>{
+  clearMessage();
+  if(!currentStore)return message("Buat atau pilih toko dahulu.","err");
+  const name=el("productName").value.trim();
+  const price=Number(el("productPrice").value);
+  const cost=Number(el("productCost").value||0);
+  const stock=Number(el("productStock").value||0);
+  if(!name)return message("Nama produk wajib diisi.","err");
+  if(!Number.isFinite(price)||price<0||cost<0||stock<0)
+    return message("Harga dan stok tidak boleh negatif.","err");
+  const payload={
+    store_id:currentStore,
+    name,
+    sku:el("productSku").value.trim()||null,
+    price,cost,stock
+  };
+  const id=el("productId").value;
+  let result;
+  if(id) result=await db.from("products").update(payload).eq("id",id).eq("store_id",currentStore);
+  else result=await db.from("products").insert(payload);
+  if(result.error)return message(result.error.message,"err");
+  el("resetProductBtn").click();
+  message("Produk berhasil disimpan.");
+  await loadProducts();
+};
+window.deleteProduct=async id=>{
+  if(!confirm("Hapus produk ini?"))return;
+  const {error}=await db.from("products").delete()
+    .eq("id",id).eq("store_id",currentStore);
+  if(error)return message(error.message,"err");
+  message("Produk dihapus.");
+  await loadProducts();
+};
+
+db.auth.onAuthStateChange((event,session)=>{
+  if(session && !currentUser) showApp(session.user);
+  if(!session && currentUser) showLogin();
+});
+(async()=>{
+  const {data}=await db.auth.getSession();
+  if(data.session) showApp(data.session.user);
+})();
+if("serviceWorker" in navigator)
+  navigator.serviceWorker.register("./sw.js").catch(()=>{});
+</script>
+</body>
+</html>
