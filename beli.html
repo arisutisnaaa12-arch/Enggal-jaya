@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beli ENG​GAL JAYA</title>
+<style>
+body{font-family:Arial,sans-serif;background:#f1f5f9;margin:0;padding:20px;color:#172033}
+.card{max-width:450px;margin:25px auto;background:white;padding:22px;border-radius:16px;box-shadow:0 5px 20px #0001}
+h1{text-align:center;color:#087443}
+.price{text-align:center;font-size:30px;font-weight:bold;color:#087443}
+input{width:100%;padding:13px;margin:8px 0 16px;box-sizing:border-box;border:1px solid #ccc;border-radius:9px;font-size:16px}
+button,.wa{display:block;width:100%;padding:15px;border:0;border-radius:9px;background:#087443;color:white;font-weight:bold;text-align:center;text-decoration:none;box-sizing:border-box;font-size:16px}
+.qr{width:100%;max-width:300px;display:block;margin:20px auto}
+.hidden{display:none}
+.info{background:#f1f5f9;padding:12px;border-radius:8px;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>ENGGAL JAYA</h1>
+<p style="text-align:center">Aplikasi Kasir Usaha</p>
+<div class="price">Rp99.000</div>
+<p>Bayar satu kali untuk penggunaan selamanya pada versi yang dibeli. Maksimal 2 HP.</p>
+
+<div id="form">
+<label>Nama pembeli</label>
+<input id="nama" placeholder="Nama lengkap">
+<label>Nomor WhatsApp pembeli</label>
+<input id="hp" placeholder="08xxxxxxxxxx">
+<button onclick="buatPesanan()">BELI SEKARANG</button>
+</div>
+
+<div id="bayar" class="hidden">
+<h3>Pesanan berhasil dibuat</h3>
+<div class="info" id="detail"></div>
+<p>Silakan scan QRIS DANA untuk membayar Rp99.000.</p>
+<img class="qr" src="qris_dana.jpg" alt="QRIS DANA">
+<p>Setelah membayar, tekan tombol berikut dan lampirkan bukti pembayaran di WhatsApp.</p>
+<a id="wa" class="wa" target="_blank">KIRIM BUKTI PEMBAYARAN</a>
+</div>
+</div>
+
+<script>
+function buatPesanan(){
+ let nama=document.getElementById('nama').value.trim();
+ let hp=document.getElementById('hp').value.trim();
+ if(!nama||!/^08[0-9]{8,13}$/.test(hp)){
+  alert('Isi nama dan nomor WhatsApp dengan benar.');
+  return;
+ }
+ let nomor='EJ-'+Date.now().toString().slice(-8);
+ document.getElementById('detail').innerText=
+ 'Nomor pesanan: '+nomor+'\nNama: '+nama+'\nWhatsApp: '+hp+'\nTotal: Rp99.000';
+ let pesan='Halo, saya sudah melakukan pembayaran ENG​GAL JAYA.%0ANomor pesanan: '+nomor+'%0ANama: '+encodeURIComponent(nama)+'%0ANomor pembeli: '+hp+'%0ATotal: Rp99.000%0ASaya akan melampirkan bukti pembayaran.';
+ document.getElementById('wa').href='https://wa.me/6282318572684?text='+pesan;
+ document.getElementById('form').classList.add('hidden');
+ document.getElementById('bayar').classList.remove('hidden');
+}
+</script>
+</body>
+</html>
