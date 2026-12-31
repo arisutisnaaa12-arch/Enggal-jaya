@@ -33,3 +33,9 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# React website
+web/node_modules/
+web/dist/
+web/.env
+web/.env.*
