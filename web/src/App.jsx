@@ -15,9 +15,18 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showCheckout, setShowCheckout] = useState(false);
+  const [customerReady, setCustomerReady] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
   const [successOrder, setSuccessOrder] = useState(null);
+  const [paymentProof, setPaymentProof] = useState(null);
+  const [paymentSettings, setPaymentSettings] = useState(null);
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [gpsError, setGpsError] = useState("");
+  const [gpsLocation, setGpsLocation] = useState(null);
+  const [deliveryQuote, setDeliveryQuote] = useState(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState("");
 
   const [customer, setCustomer] = useState({
     name: "",
@@ -46,6 +55,37 @@ export default function App() {
       setLoading(false);
     }
     loadProducts();
+  }, []);
+
+
+  useEffect(() => {
+    async function loadPaymentSettings() {
+      const { data, error } = await supabase
+        .from("store_payment_settings")
+        .select("qris_image_path,bank_name,bank_account_number,bank_account_holder")
+        .eq("store_id", STORE_ID)
+        .maybeSingle();
+
+      if (error) {
+        console.error("Gagal mengambil pengaturan pembayaran:", error.message);
+        return;
+      }
+
+      let qrisUrl = "";
+      if (data?.qris_image_path) {
+        const { data: imageData } = supabase.storage
+          .from("store-payment-assets")
+          .getPublicUrl(data.qris_image_path);
+        qrisUrl = imageData?.publicUrl || "";
+      }
+
+      setPaymentSettings({
+        ...data,
+        qris_url: qrisUrl,
+      });
+    }
+
+    loadPaymentSettings();
   }, []);
 
   const categories = useMemo(
@@ -96,6 +136,142 @@ export default function App() {
     0
   );
 
+
+  useEffect(() => {
+    if (!customerReady || !cartCount || !customer.address.trim()) {
+      setDeliveryQuote(null);
+      setQuoteError("");
+      setQuoteLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setQuoteLoading(true);
+      setQuoteError("");
+      setDeliveryQuote(null);
+
+      try {
+        const { data, error } = await supabase.functions.invoke(
+          "estimate-delivery",
+          {
+            body: {
+              delivery_address: customer.address.trim(),
+              latitude: gpsLocation?.latitude ?? null,
+              longitude: gpsLocation?.longitude ?? null
+            }
+          }
+        );
+
+        if (error) {
+          let message = error.message || "Ongkir gagal dihitung.";
+          try {
+            const response = await error.context.json();
+            if (response?.error) message = response.error;
+          } catch {}
+          throw new Error(message);
+        }
+
+        if (!data?.success || !Number.isFinite(Number(data.delivery_fee))) {
+          throw new Error(data?.error || "Estimasi ongkir belum tersedia.");
+        }
+
+        if (!cancelled) setDeliveryQuote(data);
+      } catch (err) {
+        if (!cancelled) {
+          setQuoteError(err.message || "Gagal menghitung ongkir.");
+        }
+      } finally {
+        if (!cancelled) setQuoteLoading(false);
+      }
+    }, 900);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    customerReady,
+    customer.address,
+    gpsLocation?.latitude,
+    gpsLocation?.longitude,
+    cartCount
+  ]);
+
+  async function useMyLocation() {
+    setGpsError("");
+    setGpsLocation(null);
+
+    if (!navigator.geolocation) {
+      setGpsError("GPS tidak didukung browser ini. Silakan isi alamat manual.");
+      return;
+    }
+
+    setLocatingGps(true);
+
+    navigator.geolocation.getCurrentPosition(async (position) => {
+      const lat = position.coords.latitude;
+      const lon = position.coords.longitude;
+      setGpsLocation({ latitude: lat, longitude: lon });
+
+      try {
+        const response = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1&accept-language=id`
+        );
+        if (!response.ok) throw new Error("Pencarian alamat gagal.");
+
+        const result = await response.json();
+        const a = result.address || {};
+        const parts = [
+          a.road || a.pedestrian || a.residential || a.footway,
+          a.house_number,
+          a.suburb || a.neighbourhood || a.village || a.hamlet,
+          a.city_district || a.city || a.town || a.county,
+          a.state
+        ].filter(Boolean);
+
+        const address = parts.length
+          ? [...new Set(parts)].join(", ")
+          : result.display_name;
+
+        if (!address) throw new Error("Alamat tidak ditemukan.");
+        setCustomer(prev => ({ ...prev, address }));
+      } catch (error) {
+        setCustomer(prev => ({
+          ...prev,
+          address: `Lokasi GPS: ${lat.toFixed(6)}, ${lon.toFixed(6)}`
+        }));
+        setGpsError("Koordinat ditemukan, tetapi alamat gagal dimuat. Lengkapi alamat secara manual.");
+      } finally {
+        setLocatingGps(false);
+      }
+    }, (error) => {
+      const messages = {
+        1: "Izin lokasi ditolak. Aktifkan izin lokasi browser.",
+        2: "Lokasi tidak tersedia. Periksa GPS HP.",
+        3: "GPS terlalu lama merespons. Coba lagi."
+      };
+      setGpsError(messages[error.code] || "Gagal mendapatkan lokasi GPS.");
+      setLocatingGps(false);
+    }, {
+      enableHighAccuracy: true,
+      timeout: 20000,
+      maximumAge: 0
+    });
+  }
+
+  function saveCustomerProfile(event) {
+    event.preventDefault();
+
+    if (!customer.name.trim() || !customer.phone.trim() || !customer.address.trim()) {
+      alert("Nama, nomor WhatsApp, dan alamat wajib diisi.");
+      return;
+    }
+
+    setCustomerReady(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   async function submitOrder(event) {
     event.preventDefault();
     setCheckoutError("");
@@ -105,7 +281,7 @@ export default function App() {
       return;
     }
 
-    if (customer.deliveryType === "delivery" && !customer.address.trim()) {
+    if (!customer.address.trim()) {
       setCheckoutError("Alamat pengiriman wajib diisi.");
       return;
     }
@@ -115,21 +291,57 @@ export default function App() {
       return;
     }
 
+    const needsProof = ["qris", "bank_transfer"].includes(customer.payment);
+
+    if (needsProof && !paymentProof) {
+      setCheckoutError("Unggah foto bukti pembayaran terlebih dahulu.");
+      return;
+    }
+
+    if (needsProof && !["image/jpeg", "image/png", "image/webp"].includes(paymentProof.type)) {
+      setCheckoutError("Format foto harus JPG, PNG, atau WebP.");
+      return;
+    }
+
+    if (needsProof && paymentProof.size > 4 * 1024 * 1024) {
+      setCheckoutError("Ukuran foto maksimal 4 MB.");
+      return;
+    }
+
     setSubmitting(true);
 
     try {
+      let proofBase64 = null;
+      if (needsProof) {
+        proofBase64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const result = String(reader.result || "");
+            const comma = result.indexOf(",");
+            if (comma < 0) return reject(new Error("Foto gagal dibaca."));
+            resolve(result.slice(comma + 1));
+          };
+          reader.onerror = () => reject(new Error("Foto gagal dibaca."));
+          reader.readAsDataURL(paymentProof);
+        });
+      }
+
       const { data, error } = await supabase.functions.invoke(
         "create-public-order",
         {
           body: {
             customer_name: customer.name.trim(),
             customer_phone: customer.phone.trim(),
-            delivery_type: customer.deliveryType,
-            delivery_address: customer.deliveryType === "delivery"
-              ? customer.address.trim()
-              : null,
+            delivery_type: "delivery",
+            delivery_address: customer.address.trim(),
+            latitude: gpsLocation ? gpsLocation.latitude : null,
+            longitude: gpsLocation ? gpsLocation.longitude : null,
             payment_method: customer.payment,
             notes: customer.notes.trim(),
+            ...(needsProof ? {
+              payment_proof_base64: proofBase64,
+              payment_proof_mime: paymentProof.type,
+            } : {}),
             items: cart.map(item => ({
               product_id: item.id,
               quantity: item.quantity,
@@ -152,6 +364,7 @@ export default function App() {
       }
 
       setSuccessOrder(data.order);
+      setPaymentProof(null);
       setCart([]);
       setShowCheckout(false);
       setCustomer({
@@ -167,6 +380,105 @@ export default function App() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (!customerReady) {
+    return (
+      <div className="app">
+        <header className="topbar">
+          <div className="brand">
+            <div className="brand-logo">EJ</div>
+            <div>
+              <h1>ENGGAL JAYA</h1>
+              <p>Data pelanggan dan pengiriman</p>
+            </div>
+          </div>
+        </header>
+
+        <main>
+          <section style={{
+            background: "#fff",
+            padding: "22px",
+            borderRadius: "18px",
+            marginTop: "25px",
+            border: "1px solid #e5e7eb"
+          }}>
+            <h2>Selamat datang di ENG​GAL JAYA!</h2>
+            <p>Isi data penerima terlebih dahulu sebelum mulai belanja.</p>
+
+            <form onSubmit={saveCustomerProfile}>
+              <label style={{ display: "block", marginBottom: "14px", fontWeight: "600" }}>
+                Nama lengkap
+                <input
+                  style={fieldStyle}
+                  value={customer.name}
+                  onChange={e => setCustomer({ ...customer, name: e.target.value })}
+                  placeholder="Nama penerima"
+                  maxLength={120}
+                  required
+                />
+              </label>
+
+              <label style={{ display: "block", marginBottom: "14px", fontWeight: "600" }}>
+                Nomor WhatsApp
+                <input
+                  style={fieldStyle}
+                  type="tel"
+                  value={customer.phone}
+                  onChange={e => setCustomer({ ...customer, phone: e.target.value })}
+                  placeholder="08xxxxxxxxxx"
+                  maxLength={30}
+                  required
+                />
+              </label>
+
+              <button
+                type="button"
+                onClick={useMyLocation}
+                disabled={locatingGps}
+                style={{
+                  ...fieldStyle,
+                  background: "#176b3a",
+                  color: "#fff",
+                  border: "none",
+                  fontWeight: "700",
+                  marginBottom: "10px"
+                }}
+              >
+                {locatingGps ? "MENCARI LOKASI GPS..." : "📍 GUNAKAN LOKASI SAYA"}
+              </button>
+
+              {gpsError && (
+                <p style={{ color: "#c62828", fontSize: "13px" }}>{gpsError}</p>
+              )}
+
+              <label style={{ display: "block", marginBottom: "14px", fontWeight: "600" }}>
+                Alamat lengkap pengiriman
+                <textarea
+                  style={{ ...fieldStyle, minHeight: "100px" }}
+                  value={customer.address}
+                  onChange={e => {
+                    setCustomer({ ...customer, address: e.target.value });
+                    setGpsLocation(null);
+                  }}
+                  placeholder="Nama jalan, nomor rumah, RT/RW, desa, kecamatan..."
+                  required
+                />
+              </label>
+
+              <button type="submit" style={{ width: "100%" }}>
+                Simpan Data & Mulai Belanja
+              </button>
+            </form>
+          </section>
+        </main>
+
+        <footer>
+          <strong>ENGGAL JAYA</strong>
+          <p>Belanja mudah, kebutuhan terpenuhi.</p>
+        </footer>
+      </div>
+    );
   }
 
   return (
@@ -321,13 +633,79 @@ export default function App() {
             </div>
           ))}
 
+          <div style={{
+            marginTop: "18px",
+            padding: "16px",
+            background: "#f0f8f3",
+            borderRadius: "12px",
+            border: "1px solid #cde5d5"
+          }}>
+            <h3 style={{ marginTop: 0 }}>Rincian Belanja</h3>
+
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "9px" }}>
+              <span>Subtotal barang</span>
+              <strong>{rupiah(cartTotal)}</strong>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "9px" }}>
+              <span>Jarak rute jalan</span>
+              <strong>
+                {quoteLoading ? "Menghitung..." :
+                  deliveryQuote ? `${deliveryQuote.distance_km} km` : "Belum tersedia"}
+              </strong>
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "9px" }}>
+              <span>Ongkos kirim</span>
+              <strong>
+                {quoteLoading ? "Menghitung..." :
+                  deliveryQuote ? rupiah(deliveryQuote.delivery_fee) : "Menunggu estimasi"}
+              </strong>
+            </div>
+
+            {quoteError && (
+              <p style={{
+                color: "#b91c1c",
+                background: "#fee2e2",
+                padding: "10px",
+                borderRadius: "8px",
+                fontSize: "13px"
+              }}>
+                {quoteError}
+              </p>
+            )}
+
+            {!quoteError && !deliveryQuote && !quoteLoading && (
+              <p style={{ fontSize: "12px", color: "#666" }}>
+                Ongkir akan dihitung setelah alamat pengiriman tersedia.
+              </p>
+            )}
+
+            <div style={{
+              borderTop: "1px solid #cbd5d1",
+              paddingTop: "12px",
+              marginTop: "12px",
+              display: "flex",
+              justifyContent: "space-between",
+              fontSize: "18px"
+            }}>
+              <strong>Total</strong>
+              <strong>
+                {rupiah(cartTotal + (deliveryQuote ? Number(deliveryQuote.delivery_fee) : 0))}
+              </strong>
+            </div>
+            <p style={{ fontSize: "11px", color: "#666", marginBottom: 0 }}>
+              Estimasi berdasarkan rute jalan. Ongkir akhir dihitung ulang saat pesanan dikirim.
+            </p>
+          </div>
+
           <button
             onClick={() => {
               setCheckoutError("");
               setSuccessOrder(null);
               setShowCheckout(true);
             }}
-            disabled={!cart.length}
+            disabled={!cart.length || quoteLoading || !deliveryQuote}
             style={{ marginTop: "15px" }}
           >
             Lanjut Checkout
@@ -346,62 +724,37 @@ export default function App() {
             <p>Lengkapi data untuk mengirim pesanan.</p>
 
             <form onSubmit={submitOrder}>
-              <label style={{ display: "block", marginBottom: "14px", fontWeight: "600" }}>
-                Nama lengkap
-                <input
-                  style={fieldStyle}
-                  value={customer.name}
-                  onChange={e => setCustomer({ ...customer, name: e.target.value })}
-                  placeholder="Nama penerima"
-                  maxLength={120}
-                  required
-                />
-              </label>
-
-              <label style={{ display: "block", marginBottom: "14px", fontWeight: "600" }}>
-                Nomor HP / WhatsApp
-                <input
-                  style={fieldStyle}
-                  type="tel"
-                  value={customer.phone}
-                  onChange={e => setCustomer({ ...customer, phone: e.target.value })}
-                  placeholder="08xxxxxxxxxx"
-                  maxLength={30}
-                  required
-                />
-              </label>
-
-              <label style={{ display: "block", marginBottom: "14px", fontWeight: "600" }}>
-                Cara menerima pesanan
-                <select
-                  style={fieldStyle}
-                  value={customer.deliveryType}
-                  onChange={e => setCustomer({ ...customer, deliveryType: e.target.value })}
+              <div style={{
+                padding: "14px",
+                marginBottom: "16px",
+                background: "#f0f8f3",
+                borderRadius: "10px"
+              }}>
+                <strong>Data Pengiriman</strong>
+                <p>{customer.name}</p>
+                <p>WhatsApp: {customer.phone}</p>
+                <p>Alamat: {customer.address}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCheckout(false);
+                    setCustomerReady(false);
+                  }}
+                  style={{ background: "#777" }}
                 >
-                  <option value="delivery">Diantar ke alamat</option>
-                  <option value="pickup">Ambil sendiri</option>
-                </select>
-              </label>
-
-              {customer.deliveryType === "delivery" && (
-                <label style={{ display: "block", marginBottom: "14px", fontWeight: "600" }}>
-                  Alamat lengkap
-                  <textarea
-                    style={{ ...fieldStyle, minHeight: "90px" }}
-                    value={customer.address}
-                    onChange={e => setCustomer({ ...customer, address: e.target.value })}
-                    placeholder="Alamat pengiriman..."
-                    required
-                  />
-                </label>
-              )}
+                  Ubah Data Pelanggan
+                </button>
+              </div>
 
               <label style={{ display: "block", marginBottom: "14px", fontWeight: "600" }}>
                 Metode pembayaran
                 <select
                   style={fieldStyle}
                   value={customer.payment}
-                  onChange={e => setCustomer({ ...customer, payment: e.target.value })}
+                  onChange={e => {
+                    setCustomer({ ...customer, payment: e.target.value });
+                    if (e.target.value === "cash") setPaymentProof(null);
+                  }}
                 >
                   <option value="qris">QRIS</option>
                   <option value="bank_transfer">Transfer bank</option>
@@ -409,9 +762,97 @@ export default function App() {
                 </select>
               </label>
 
-              <p style={{ fontSize: "13px", color: "#666" }}>
-                Informasi QRIS dan rekening akan mengikuti pengaturan pembayaran di APK Admin setelah dikonfigurasi.
-              </p>
+              {customer.payment === "qris" && (
+                <div style={{
+                  marginBottom: "16px", padding: "14px",
+                  border: "1px solid #e5e7eb", borderRadius: "12px",
+                  textAlign: "center", background: "#fff"
+                }}>
+                  <strong style={{ display: "block", marginBottom: "10px" }}>
+                    Scan QRIS untuk membayar
+                  </strong>
+                  {paymentSettings?.qris_url ? (
+                    <img
+                      src={paymentSettings.qris_url}
+                      alt="QRIS Enggal Jaya"
+                      style={{
+                        width: "100%", maxWidth: "280px",
+                        height: "auto", objectFit: "contain",
+                        borderRadius: "8px"
+                      }}
+                    />
+                  ) : (
+                    <p style={{ color: "#b91c1c", fontSize: "13px" }}>
+                      QRIS belum dikonfigurasi oleh admin toko.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {customer.payment === "bank_transfer" && (
+                <div style={{
+                  marginBottom: "16px", padding: "14px",
+                  border: "1px solid #e5e7eb", borderRadius: "12px",
+                  borderRadius: "12px", background: "#fff"
+                }}>
+                  <strong>Informasi Transfer Bank</strong>
+                  {paymentSettings?.bank_name &&
+                   paymentSettings?.bank_account_number ? (
+                    <div style={{ marginTop: "10px", lineHeight: 1.8 }}>
+                      <div>Bank: <strong>{paymentSettings.bank_name}</strong></div>
+                      <div>Nomor rekening:</div>
+                      <strong style={{
+                        fontSize: "20px", letterSpacing: "1px",
+                        overflowWrap: "anywhere"
+                      }}>
+                        {paymentSettings.bank_account_number}
+                      </strong>
+                      <div>Atas nama: <strong>
+                        {paymentSettings.bank_account_holder || "-"}
+                      </strong></div>
+                    </div>
+                  ) : (
+                    <p style={{ color: "#b91c1c", fontSize: "13px" }}>
+                      Informasi rekening belum dikonfigurasi oleh admin toko.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {customer.payment === "cash" && (
+                <p style={{ fontSize: "13px", color: "#666" }}>
+                  Pembayaran tunai mengikuti konfirmasi admin toko.
+                </p>
+              )}
+
+              {["qris", "bank_transfer"].includes(customer.payment) && (
+                <label style={{
+                  display: "block", marginBottom: "14px", padding: "14px",
+                  border: "1px dashed #9ca3af", borderRadius: "10px",
+                  fontWeight: "600"
+                }}>
+                  Foto bukti pembayaran <span style={{ color: "#b91c1c" }}>*</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    required
+                    disabled={submitting}
+                    onChange={e => {
+                      setPaymentProof(e.target.files?.[0] || null);
+                      setCheckoutError("");
+                    }}
+                    style={{ display: "block", marginTop: "10px", width: "100%" }}
+                  />
+                  <small style={{ display: "block", marginTop: "8px", color: "#666", fontWeight: "normal" }}>
+                    JPG, PNG, atau WebP. Maksimal 4 MB.
+                  </small>
+                  {paymentProof && (
+                    <small style={{ display: "block", marginTop: "6px", color: "#166534", overflowWrap: "anywhere" }}>
+                      Foto dipilih: {paymentProof.name}
+                    </small>
+                  )}
+                </label>
+              )}
 
               <label style={{ display: "block", marginBottom: "14px", fontWeight: "600" }}>
                 Catatan (opsional)
