@@ -209,6 +209,24 @@ export default function App() {
 
     setLocatingGps(true);
 
+    if (navigator.permissions?.query) {
+      try {
+        const permission = await navigator.permissions.query({
+          name: "geolocation"
+        });
+
+        if (permission.state === "denied") {
+          setGpsError(
+            "Akses lokasi diblokir browser. Tekan ikon pengaturan di samping alamat website, lalu ubah Lokasi menjadi Izinkan."
+          );
+          setLocatingGps(false);
+          return;
+        }
+      } catch (error) {
+        console.log("Status izin GPS tidak dapat diperiksa:", error);
+      }
+    }
+
     navigator.geolocation.getCurrentPosition(async (position) => {
       const lat = position.coords.latitude;
       const lon = position.coords.longitude;
